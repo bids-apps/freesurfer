@@ -11,6 +11,7 @@ from warnings import warn
 import pandas as pd
 import re
 import errno
+import json
 
 def run(command, env={}, ignore_errors=False):
     merged_env = os.environ
@@ -29,6 +30,50 @@ def run(command, env={}, ignore_errors=False):
         raise Exception("Non zero return code: %d" % process.returncode)
 
 __version__ = open(os.path.join(os.path.dirname(os.path.realpath(__file__)), 'version')).read()
+
+
+def write_derivative_description(bids_dir, deriv_dir):
+    """Write dataset_description.json into deriv_dir unless one is already there."""
+    desc = {
+        "Name": "FreeSurfer outputs",
+        "BIDSVersion": "1.10.0",
+        "DatasetType": "derivative",
+        "GeneratedBy": [
+            {
+                "Name": "bids-apps/freesurfer",
+                "Version": __version__.strip(),
+                "CodeURL": "https://github.com/bids-apps/freesurfer",
+            },
+            {
+                "Name": "FreeSurfer",
+                "Version": os.environ.get("FS_VERSION", "unknown"),
+                "CodeURL": "https://github.com/freesurfer/freesurfer",
+            },
+        ],
+    }
+
+    # Keys deriving from the source dataset
+    orig_desc = {}
+    fname = os.path.join(bids_dir, "dataset_description.json")
+    if os.path.exists(fname):
+        with open(fname) as f:
+            orig_desc = json.load(f)
+    if "DatasetDOI" in orig_desc:
+        doi = orig_desc["DatasetDOI"]
+        if not doi.startswith("doi:"):
+            doi = "doi:" + doi
+        desc["SourceDatasets"] = [{"DOI": doi}]
+    if "License" in orig_desc:
+        desc["License"] = orig_desc["License"]
+
+    # Exclusive create: parallel participant runs share one output_dir,
+    # and the first to get here writes the file.
+    try:
+        with open(os.path.join(deriv_dir, "dataset_description.json"), "x") as f:
+            json.dump(desc, f, indent=4)
+            f.write("\n")
+    except FileExistsError:
+        pass
 
 parser = argparse.ArgumentParser(description='FreeSurfer recon-all + custom template generation.')
 parser.add_argument('bids_dir', help='The directory with the input dataset '
@@ -183,6 +228,8 @@ else:
 
 # workaround for https://mail.nmr.mgh.harvard.edu/pipermail//freesurfer/2016-July/046538.html
 output_dir = os.path.abspath(args.output_dir)
+os.makedirs(output_dir, exist_ok=True)
+write_derivative_description(args.bids_dir, output_dir)
 
 if os.path.exists(args.license_file):
     absPathLic = os.path.abspath(args.license_file)
