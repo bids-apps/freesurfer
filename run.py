@@ -192,24 +192,27 @@ else:
 
 # running participant level
 if args.analysis_level == "participant":
-    fst_links_to_make = ["fsaverage", "lh.EC_average","rh.EC_average"]
-    # Copy these into the output instead of linking: links into the container's FreeSurfer dangle once the
-    # container is gone. The copy gets a temporary name and is renamed, so parallel participant jobs sharing
-    # an output directory never see a half-copied directory.
-    for fst in fst_links_to_make:
-        dst = os.path.join(output_dir, fst)
-        if os.path.islink(dst):  # left by an older version of this app
+    # Older versions linked these into the output. The links dangle once the container is gone, so remove them.
+    for name in ["fsaverage", "lh.EC_average", "rh.EC_average"]:
+        link = os.path.join(output_dir, name)
+        if os.path.islink(link):
             try:
-                os.unlink(dst)
+                os.unlink(link)
             except FileNotFoundError:  # another job removed it first
                 pass
-        if not os.path.exists(dst):
-            tmp = "{0}.tmp{1}".format(dst, uuid.uuid4().hex)  # not the pid: every container's run.py is pid 1
-            shutil.copytree(os.path.join(os.environ["SUBJECTS_DIR"], fst), tmp, symlinks=True)
-            try:
-                os.rename(tmp, dst)
-            except OSError:  # another job finished the copy first
-                rmtree(tmp)
+
+    # Copy fsaverage into the output instead of linking it. The copy gets a temporary name and is renamed,
+    # so parallel participant jobs sharing an output directory never see a half-copied directory.
+    dst = os.path.join(output_dir, "fsaverage")
+    if not os.path.exists(dst):
+        tmp = "{0}.tmp{1}".format(dst, uuid.uuid4().hex)  # not the pid: every container's run.py is pid 1
+        try:
+            shutil.copytree(os.path.join(os.environ["SUBJECTS_DIR"], "fsaverage"), tmp, symlinks=True)
+            os.rename(tmp, dst)
+        except OSError:
+            rmtree(tmp, ignore_errors=True)
+            if not os.path.isdir(dst):  # a real failure, not another job finishing the copy first
+                raise
 
     for subject_label in subjects_to_analyze:
         if glob(os.path.join(args.bids_dir, "sub-%s" % subject_label, "ses-*")):
